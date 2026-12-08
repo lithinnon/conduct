@@ -387,7 +387,7 @@ fn watch_hidraw_device(device_path: PathBuf, sender: Sender<TouchEvent>, running
 }
 
 /// Discover all current /dev/hidraw FIDO authenticators.
-fn find_hidraw_devices() -> Vec<PathBuf> {
+pub fn find_hidraw_devices() -> Vec<PathBuf> {
     let mut devices = Vec::new();
     let Ok(entries) = fs::read_dir("/dev") else {
         return devices;

@@ -1,11 +1,15 @@
 mod askpass;
 mod notify;
+mod pam_auth;
 mod proc;
+mod remote;
 mod watch;
+mod webauthn;
 
 use askpass::AskpassOptions;
 use clap::{Args, Parser, Subcommand};
 use proc::ElevationContext;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
@@ -55,6 +59,52 @@ enum Commands {
 
     /// Watch for YubiKey/FIDO touch requests and dispatch instant desktop cues
     Watch(WatchArgs),
+
+    /// PAM exec authentication orchestrator (races local YubiKey vs remote WebAuthn)
+    PamAuth(RemoteConfigArgs),
+
+    /// Socket-activated remote WebAuthn approval daemon
+    RemoteDaemon(RemoteConfigArgs),
+
+    /// Manage remote WebAuthn passkey enrollment and status
+    Remote(RemoteArgs),
+}
+
+#[derive(Args, Debug)]
+struct RemoteConfigArgs {
+    /// Path to remote configuration JSON
+    #[arg(long, default_value = remote::DEFAULT_CONFIG_PATH)]
+    config: PathBuf,
+}
+
+#[derive(Args, Debug)]
+struct RemoteArgs {
+    #[command(subcommand)]
+    command: RemoteCommands,
+}
+
+#[derive(Subcommand, Debug)]
+enum RemoteCommands {
+    /// Enroll an Android/phone Passkey via Tailscale HTTPS
+    Enroll {
+        /// Target Linux username
+        #[arg(long)]
+        user: String,
+        /// WebAuthn Relying Party ID (e.g. lunar-qualia.tail569dcc.ts.net)
+        #[arg(long)]
+        rp_id: String,
+        /// WebAuthn Origin (defaults to https://<rp_id>)
+        #[arg(long)]
+        origin: Option<String>,
+        /// Local HTTP bind address (behind tailscale serve)
+        #[arg(long, default_value = remote::DEFAULT_LISTEN_ADDR)]
+        bind: String,
+        /// Friendly label for this key
+        #[arg(long, default_value = "phone")]
+        label: String,
+    },
+    /// Show remote WebAuthn configuration and registered keys
+    Status(RemoteConfigArgs),
 }
 
 #[derive(Args, Debug)]
@@ -221,6 +271,40 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+        Some(Commands::PamAuth(args)) => {
+            if let Err(e) = pam_auth::run_pam_auth(&args.config) {
+                eprintln!("conduct: pam-auth: {}", e);
+                return ExitCode::FAILURE;
+            }
+        }
+        Some(Commands::RemoteDaemon(args)) => {
+            if let Err(e) = remote::run_daemon(&args.config) {
+                eprintln!("conduct: remote-daemon error: {}", e);
+                return ExitCode::FAILURE;
+            }
+        }
+        Some(Commands::Remote(args)) => match args.command {
+            RemoteCommands::Enroll {
+                user,
+                rp_id,
+                origin,
+                bind,
+                label,
+            } => {
+                if let Err(e) =
+                    remote::run_enroll(&user, &rp_id, origin.as_deref(), &bind, &label)
+                {
+                    eprintln!("conduct: enroll error: {}", e);
+                    return ExitCode::FAILURE;
+                }
+            }
+            RemoteCommands::Status(cfg_args) => {
+                if let Err(e) = remote::run_status(&cfg_args.config) {
+                    eprintln!("conduct: status error: {}", e);
+                    return ExitCode::FAILURE;
+                }
+            }
+        },
         None => {
             // Default askpass mode (e.g. called as `conduct "[sudo] password for alice: "`)
             let opts = AskpassOptions {
