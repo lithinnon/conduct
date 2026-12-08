@@ -209,10 +209,8 @@
             systemd.services.conduct-remote = lib.mkIf cfg.remote.enable {
               description = "Conduct Remote WebAuthn Approval Daemon";
               requires = [ "conduct-remote.socket" ];
-              after = [ "network-online.target" ];
               serviceConfig = {
                 ExecStart = "${cfg.package}/bin/conduct remote-daemon";
-                RuntimeDirectory = "conduct";
               };
             };
 
