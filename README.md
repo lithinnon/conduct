@@ -52,6 +52,10 @@ Without answers, granting privilege escalation becomes a leap of faith or a secu
   - Fully compliant with `SUDO_ASKPASS`, `SSH_ASKPASS`, and `GIT_ASKPASS` conventions.
 - **Declarative NixOS & Home Manager Modules**:
   Seamlessly integrates into NixOS and standalone Home Manager environments.
+- **Remote WebAuthn PAM Approval (`conduct pam-auth` / `conduct remote-daemon`)**:
+  - Socket-activated daemon (`/run/conduct/remote.sock`) with **0 MB RSS and 0 idle wakeups** between requests.
+  - Races local YubiKey (`conduct-u2f` via `pam_u2f`) against remote Passkey/WebAuthn (`ES256` with `UP` + `UV` biometric enforcement) using a configurable grace delay (`graceDelaySecs`).
+  - Dispatches opaque `ntfy` wakeup notifications (topic read from `ntfyTopicFile`, never leaked to logs or `ntfy.sh`) pointing to a Tailscale HTTPS approval page (`tailscale serve --bg 18443`).
 
 ---
 
@@ -121,6 +125,16 @@ conduct watch
 conduct watch --verbose
 ```
 
+#### `remote enroll` & `remote status`
+Enroll an Android/phone Passkey over Tailscale HTTPS and inspect remote configuration:
+```bash
+conduct remote enroll --user nnon --rp-id <host>.<tailnet>.ts.net
+conduct remote status
+```
+
+#### `pam-auth` & `remote-daemon`
+Used by `pam_exec.so` and `systemd` socket activation (`conduct-remote.socket`) when `programs.conduct.remote.enable = true`.
+
 ---
 
 ## Installation & Flake Usage
@@ -153,12 +167,28 @@ In your `flake.nix`:
           programs.conduct = {
             enable = true;
             enableSudoAskpass = true;
+            # Optional: Remote WebAuthn PAM approval over Tailscale HTTPS + ntfy
+            remote = {
+              enable = true;
+              rpId = "<host>.<tailnet>.ts.net";
+              ntfyTopicFile = "/run/secrets/conduct_ntfy_topic"; # <= 64 chars for ntfy.sh
+              graceDelaySecs = 3;
+              timeoutSecs = 60;
+              trigger = "auto";
+              authorizedKeys = [
+                # Output from `conduct remote enroll --user <user> --rp-id <rpId>`
+              ];
+            };
           };
         }
       ];
     };
   };
 }
+```
+When `remote.enable = true`, expose the local listener over Tailscale HTTPS:
+```bash
+tailscale serve --bg 18443
 ```
 
 ### Home Manager Module
@@ -182,6 +212,14 @@ In your `flake.nix`:
   **Desktop Notification Engine**: Abstracts D-Bus communication with `org.freedesktop.Notifications`, handling hints, urgency, and formatting.
 - `src/askpass.rs`:
   **Askpass Orchestrator**: Coordinates process inspection, desktop notification, credential prompt, and memory zeroization.
+- `src/watch.rs`:
+  **Touch Detector**: Pure event-driven `inotify` + `hidraw` CTAPHID monitor for local YubiKey touch cues.
+- `src/webauthn.rs`:
+  **WebAuthn Cryptography**: Declarative `/etc/conduct/webauthn_keys` store, CBOR attestation registration parsing, and ES256 (`UP` + `UV`) assertion verification.
+- `src/remote.rs`:
+  **Remote Daemon & Enrollment**: Systemd socket-activated HTTP/Unix-socket server, embedded Passkey approval UI, and opaque `ntfy` push dispatcher.
+- `src/pam_auth.rs`:
+  **PAM Race Orchestrator**: `pam_exec.so` handler that races local `conduct-u2f` against remote WebAuthn with grace-delay and session-away detection.
 - `src/main.rs`:
   **CLI Dispatcher**: Command-line interface with `clap`, supporting default askpass compatibility mode.
 
