@@ -154,6 +154,12 @@ fn send_ntfy_push(config: &RemoteConfig, token: &str) {
     if topic.is_empty() {
         return;
     }
+    if topic.len() > 64 {
+        eprintln!(
+            "conduct: remote: ntfy topic exceeds 64 chars ({} chars; ntfy.sh rejects >64 with HTTP 404)",
+            topic.len()
+        );
+    }
 
     let base = config.ntfy_url.trim_end_matches('/');
     let url = format!("{}/{}", base, topic);
@@ -168,9 +174,18 @@ fn send_ntfy_push(config: &RemoteConfig, token: &str) {
         .set("Click", &approve_url)
         .send_string("Tap to review and approve with Passkey.");
 
-    if let Err(e) = res {
-        // Never print the topic URL in logs
-        eprintln!("conduct: remote: ntfy notification failed: {}", e);
+    match res {
+        Ok(_) => {}
+        Err(ureq::Error::Status(code, _)) => {
+            // Never print the topic URL in logs
+            eprintln!("conduct: remote: ntfy notification failed: HTTP {}", code);
+        }
+        Err(ureq::Error::Transport(t)) => {
+            eprintln!(
+                "conduct: remote: ntfy notification failed: {:?}",
+                t.kind()
+            );
+        }
     }
 }
 
